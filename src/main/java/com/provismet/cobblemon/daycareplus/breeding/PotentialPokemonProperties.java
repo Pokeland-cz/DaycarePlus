@@ -119,59 +119,80 @@ public class PotentialPokemonProperties {
         return balls;
     }
 
-    public List<AbilityTemplate> getPossibleAbilities () {
+    public List<AbilityTemplate> getPossibleAbilities() {
         Ability parentAbility = this.primary.getAbility();
         Pair<Priority, Integer> parentAbilityData;
 
+        // 1. Determine Parent Slot Data
         if (parentAbility.getIndex() >= 0) {
             parentAbilityData = new Pair<>(parentAbility.getPriority(), parentAbility.getIndex());
-        }
-        else {
+        } else {
             Optional<Map.Entry<Priority, List<PotentialAbility>>> abilities = this.primary.getForm().getAbilities().getMapping().entrySet()
-                .stream()
-                .filter(entry -> entry.getValue()
                     .stream()
-                    .map(PotentialAbility::getTemplate)
-                    .anyMatch(template -> template == parentAbility.getTemplate()))
-                .findFirst();
+                    .filter(entry -> entry.getValue()
+                            .stream()
+                            .map(PotentialAbility::getTemplate)
+                            .anyMatch(template -> template == parentAbility.getTemplate()))
+                    .findFirst();
 
             parentAbilityData = abilities.map(priorityListEntry -> new Pair<>(
-                priorityListEntry.getKey(),
-                priorityListEntry.getValue().stream().map(PotentialAbility::getTemplate).toList().indexOf(parentAbility.getTemplate())
+                    priorityListEntry.getKey(),
+                    priorityListEntry.getValue().stream().map(PotentialAbility::getTemplate).toList().indexOf(parentAbility.getTemplate())
             )).orElseGet(
-                () -> new Pair<>(Priority.LOWEST, 0)
+                    () -> new Pair<>(Priority.LOWEST, 0)
             );
         }
 
-        AbilityTemplate inheritedAbility = null;
-        // An ability with this priority does exist.
+        // Use PotentialAbility variable to check type before getting the template
+        PotentialAbility inheritedPotential = null;
+
+        // 2. Attempt to inherit based on slot
         if (this.form.getAbilities().getMapping().containsKey(parentAbilityData.getFirst())) {
             List<PotentialAbility> abilities = this.form.getAbilities().getMapping().get(parentAbilityData.getFirst());
-
-            if (!abilities.isEmpty()) {
-                if (abilities.size() > parentAbilityData.getSecond()) inheritedAbility = abilities.get(parentAbilityData.getSecond()).getTemplate();
-                else inheritedAbility = abilities.getFirst().getTemplate();
+            if (abilities != null && !abilities.isEmpty()) {
+                if (abilities.size() > parentAbilityData.getSecond()) {
+                    inheritedPotential = abilities.get(parentAbilityData.getSecond());
+                } else {
+                    inheritedPotential = abilities.getFirst();
+                }
             }
         }
 
-        if (inheritedAbility == null) {
-            List<PotentialAbility> abilities = this.form.getAbilities().getMapping().get(Priority.LOWEST);
-            if (abilities == null || abilities.isEmpty()) inheritedAbility = Abilities.INSTANCE.getDUMMY();
-            else inheritedAbility = abilities.getFirst().getTemplate();
+        // --- CHANGE 1: Safety Check on the PotentialAbility object ---
+        // Check type on 'inheritedPotential' (which has getType()) instead of 'inheritedAbility'
+        if (inheritedPotential != null && inheritedPotential.getType() instanceof HiddenAbilityType) {
+            inheritedPotential = null; // Discard it to trigger fallback
         }
 
-        AbilityTemplate finalAbility = inheritedAbility; // Done purely so the stream plays nice
+        AbilityTemplate inheritedAbility;
+
+        // 3. Fallback to default (Common) ability if inheritance failed or was Hidden
+        if (inheritedPotential != null) {
+            inheritedAbility = inheritedPotential.getTemplate();
+        } else {
+            List<PotentialAbility> abilities = this.form.getAbilities().getMapping().get(Priority.LOWEST);
+            if (abilities == null || abilities.isEmpty()) {
+                inheritedAbility = Abilities.INSTANCE.getDUMMY();
+            } else {
+                inheritedAbility = abilities.getFirst().getTemplate();
+            }
+        }
+
+        AbilityTemplate finalAbility = inheritedAbility;
+
+        // 4. Calculate other potentials
         List<AbilityTemplate> otherPossibleAbilities = this.form.getAbilities().getMapping().values().stream()
-            .flatMap(Collection::stream)
-            .filter(other -> other.getType() instanceof CommonAbilityType || (other.getType() instanceof HiddenAbilityType && parentAbility.getPriority() == Priority.LOW))
-            .map(PotentialAbility::getTemplate)
-            .filter(other -> other != finalAbility)
-            .toList();
+                .flatMap(Collection::stream)
+                // --- CHANGE 2: Strict Filter ---
+                // 'other' is PotentialAbility here, so getType() works fine
+                .filter(other -> other.getType() instanceof CommonAbilityType)
+                .map(PotentialAbility::getTemplate)
+                .filter(other -> other != finalAbility)
+                .toList();
 
         List<AbilityTemplate> potentials = new ArrayList<>();
         potentials.add(inheritedAbility);
         potentials.addAll(otherPossibleAbilities);
-
         return potentials;
     }
 
